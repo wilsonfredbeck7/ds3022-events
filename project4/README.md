@@ -5,7 +5,7 @@
 
 ## How to run
 
-From a fresh clone, with four terminals. Run `source .venv/bin/activate` in every terminal first.
+From a fresh clone, with four terminals. Do the clone and venv steps below once, in Terminal 3. Then in every other terminal run `cd ds3022-events && source .venv/bin/activate` first.
 
 ```bash
 git clone https://github.com/wilsonfredbeck7/ds3022-events.git
@@ -92,6 +92,7 @@ The P2 item has `PK = USER#kul7d` and the same `SK`. The P3 item has `PK = EVENT
 3. **Idempotency.** Two events are the same when they have the same `event_id` and `access_time`, because those values build the keys (`model.py` line 24). Writing the same event again creates the same `PK`/`SK`, so `put_item` overwrites it instead of adding a copy (`app.py` lines 38-41). A re-uploaded file rewrites the same 3 items per event and replaces its single `file_log` row (keyed by file name, `app.py` line 50). A reader retry and an event repeated inside one file also produce the same keys, and `batch_writer(overwrite_by_pkeys=["PK","SK"])` removes the duplicate inside a batch. In C1 the D04 count stayed at 11 after uploading the same file twice.
 4. **Data errors vs infrastructure errors.** Bad data is the reader's fault and retrying will not fix it, so it is recorded and returned: bad events are rejected with a reason (rules R1-R6), and a file that is not JSON is logged as `rejected`. Infrastructure errors are temporary or fixable, so `on_file` lets them raise, which triggers the retries and finally the dead-letter queue. Data example: the check's file f3 (6 good + 6 bad events) was logged as `partial`, valid 6, rejected 6, and the non-JSON file f4 as `rejected`. Infrastructure example: in C4 the misspelled table name caused `ResourceNotFoundException`. Both files were retried 3 times, sent to `access-file-dlq`, then stored after the fix and redrive.
 5. **Time.** All times are converted to UTC before storing (`validate.to_utc`), so the building + day key and the after-hours rule (22:00-06:00 UTC) mean the same thing whatever time zone a reader sends. An event at `00:30+01:00` is `23:30Z` on the previous day, so it is stored under the previous day's partition. Times without a time zone are rejected (R5). A late event (card C6) is filed by its own `access_time`, not by when it arrived, so it lands on the correct day.
+6. **Cost and limits.** 1 million events a day in files of 50 is 20,000 files a day, so about 600,000 Lambda invocations a month. At $0.20 per million requests plus $0.0000166667 per GB-second (128 MB, about 50 ms each, so about 3,750 GB-s), that is roughly $0.18 a month, and it fits inside the free tier (1 million requests and 400,000 GB-s a month). DynamoDB costs more: my design writes 3 items per event, so 3 million writes a day or 90 million a month. At $0.625 per million on-demand write request units that is about $56 a month, plus about $0.40 for the 600,000 file_log rows. I would stop using Lambda if events arrived as one steady high-volume stream instead of files, because then an always-on consumer (or Kinesis) would be cheaper and simpler. Prices: https://aws.amazon.com/lambda/pricing/ and https://aws.amazon.com/dynamodb/pricing/on-demand/ (us-east-1, checked 3 Dec 2026).
 
 ## Chaos round
 
@@ -101,7 +102,7 @@ The P2 item has `PK = USER#kul7d` and the same `SK`. The P3 item has `PK = EVENT
 | C4 Broken config, DLQ, redrive | `ResourceNotFoundException`, 3 attempts ~10 s apart, then GAVE UP for both files; after the fix and redrive, 2 REPORT ok. | Changed `ACCESS_TABLE` to `acess` in `.chalice/config.json` (local stage), uploaded 2 files, ran `redrive.py`, fixed the name, restarted the Lambda, ran `redrive.py --go`. | Attempts at 18:45:35, :45, :55 for A01-66 and G07-22 → 2 files in `access-file-dlq` → after redrive: "Moved 2. Left in access-file-dlq: 0", A01-66 valid 10, G07-22 valid 11, rejected 0. | The table lookup at `app.py` line 38 failed, which is an infrastructure error, so `on_file` raised. The runtime retried, then moved the event to the DLQ instead of losing it. After the fix, the redrive processed both files normally. |
 | C2 A reader retries | `/files` gets one new row (new file name), but the D04 count stays the same because the swipes are the same. | `doors.py retry uploads/D04-57/20261202T152653-f61b.json`, which re-sent the same 11 events as `uploads/D04-57/20261203T131918-cf11.json`. | D04 count on 2026-12-02: 11 → 11. `/files` rows: 8 → 9 (new row `cf11`, `ok`, valid 11). | `file_log` is keyed by the file name (`app.py` line 50), and the name was new, so it got a new row. The event keys are built from `access_time` and `event_id` (`model.py` line 24), which did not change, so `put_item` overwrote the same 33 items instead of adding new ones. |
 
-IMAGE-C4
+![Lambda terminal during card C4](docs/c4.png)
 
 ## API
 
@@ -139,7 +140,7 @@ Run with `cd access-events && python -m pytest -q`. There are 14 tests, all pass
 
 **Failing on purpose:** I changed `chalicelib/validate.py` line 30 (rule R3) from `not 10 <= int(door) <= 69` to `not 1 <= int(door) <= 69`. pytest gave **1 failed, 13 passed**. `test_rules[change2-R3]` (door `"7"`) failed with `AttributeError: 'NoneType' object has no attribute 'startswith'`, because door 7 was now accepted, so `check()` returned no reason. I changed the line back and got 14 passed again.
 
-IMAGE-CHECK
+![check_project.py output](docs/check.png)
 
 ## Reflection
 
@@ -149,6 +150,3 @@ Before this project I did not realize you could automate a whole pipeline like t
 
 - Given code: `chalicelib/model.py`, `chalicelib/validate.py`, `app.py` and the tests come from the course code pack (30 Nov). The `kit/` scripts come from the Project 4 kit.
 - I used Claude (Anthropic) as a guide through this project when I was confused with certain steps or had an error, and it got me back on track. I ran every command myself, comparing every number with my own terminal and browser output, and rewriting the explanations so I can defend them.
-EOF
-python3 -c "s=open('README.md').read(); b=chr(33); s=s.replace('IMAGE-C4', b+'[Lambda terminal during card C4](docs/c4.png)').replace('IMAGE-CHECK', b+'[check_project.py output](docs/check.png)'); open('README.md','w').write(s)"
-grep -n "docs/" README.md

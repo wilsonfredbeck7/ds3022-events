@@ -22,5 +22,3 @@ Add to the entry at the end of every class, and whenever you stop working. Short
 - Done: Chaos cards C4 (DLQ + redrive) and C2. Screenshot docs/c4.png. Failing test on purpose (R3), restored. README filled in. check_project.py: READY.
 - Next: Push to GitHub and tag dp4-submit.
 - Blocked: Nothing.
-EOF
-cat PROGRESS.md | grep Done
