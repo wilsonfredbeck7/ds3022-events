@@ -1,4 +1,3 @@
-cat > README.md <<'EOF'
 # Door-access event pipeline
 
 **Author:** Wilson Fredbeck
@@ -102,7 +101,7 @@ The P2 item has `PK = USER#kul7d` and the same `SK`. The P3 item has `PK = EVENT
 | C4 Broken config, DLQ, redrive | `ResourceNotFoundException`, 3 attempts ~10 s apart, then GAVE UP for both files; after the fix and redrive, 2 REPORT ok. | Changed `ACCESS_TABLE` to `acess` in `.chalice/config.json` (local stage), uploaded 2 files, ran `redrive.py`, fixed the name, restarted the Lambda, ran `redrive.py --go`. | Attempts at 18:45:35, :45, :55 for A01-66 and G07-22 → 2 files in `access-file-dlq` → after redrive: "Moved 2. Left in access-file-dlq: 0", A01-66 valid 10, G07-22 valid 11, rejected 0. | The table lookup at `app.py` line 38 failed, which is an infrastructure error, so `on_file` raised. The runtime retried, then moved the event to the DLQ instead of losing it. After the fix, the redrive processed both files normally. |
 | C2 A reader retries | `/files` gets one new row (new file name), but the D04 count stays the same because the swipes are the same. | `doors.py retry uploads/D04-57/20261202T152653-f61b.json`, which re-sent the same 11 events as `uploads/D04-57/20261203T131918-cf11.json`. | D04 count on 2026-12-02: 11 → 11. `/files` rows: 8 → 9 (new row `cf11`, `ok`, valid 11). | `file_log` is keyed by the file name (`app.py` line 50), and the name was new, so it got a new row. The event keys are built from `access_time` and `event_id` (`model.py` line 24), which did not change, so `put_item` overwrote the same 33 items instead of adding new ones. |
 
-![Lambda terminal during card C4](docs/c4.png)
+IMAGE-C4
 
 ## API
 
@@ -140,7 +139,7 @@ Run with `cd access-events && python -m pytest -q`. There are 14 tests, all pass
 
 **Failing on purpose:** I changed `chalicelib/validate.py` line 30 (rule R3) from `not 10 <= int(door) <= 69` to `not 1 <= int(door) <= 69`. pytest gave **1 failed, 13 passed**. `test_rules[change2-R3]` (door `"7"`) failed with `AttributeError: 'NoneType' object has no attribute 'startswith'`, because door 7 was now accepted, so `check()` returned no reason. I changed the line back and got 14 passed again.
 
-![check_project.py output](docs/check.png)
+IMAGE-CHECK
 
 ## Reflection
 
@@ -151,5 +150,5 @@ Before this project I did not realize you could automate a whole pipeline like t
 - Given code: `chalicelib/model.py`, `chalicelib/validate.py`, `app.py` and the tests come from the course code pack (30 Nov). The `kit/` scripts come from the Project 4 kit.
 - I used Claude (Anthropic) as a guide through this project when I was confused with certain steps or had an error, and it got me back on track. I ran every command myself, comparing every number with my own terminal and browser output, and rewriting the explanations so I can defend them.
 EOF
-python3 -c "s=open('README.md').read(); b=chr(33); s=s.replace('![Lambda terminal during card C4](docs/c4.png)', b+'[Lambda terminal during card C4](docs/c4.png)').replace('![check_project.py output](docs/check.png)', b+'[check_project.py output](docs/check.png)'); open('README.md','w').write(s)"
+python3 -c "s=open('README.md').read(); b=chr(33); s=s.replace('IMAGE-C4', b+'[Lambda terminal during card C4](docs/c4.png)').replace('IMAGE-CHECK', b+'[check_project.py output](docs/check.png)'); open('README.md','w').write(s)"
 grep -n "docs/" README.md
